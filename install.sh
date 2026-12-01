@@ -16,13 +16,16 @@ set -u
 BASE="https://raw.githubusercontent.com/tkmw1985/tkmw1985-pulse-install/main"
 MIRROR="${PULSE_MIRROR:-}"
 PASS="${PULSE_PASS:-}"
-TMP=/tmp/pulse-boot; rm -rf "$TMP"; mkdir -p "$TMP"
 
 RED='\033[0;31m'; GRN='\033[0;32m'; YLW='\033[1;33m'; CYN='\033[0;36m'; NC='\033[0m'
 ok(){ printf "${GRN}[ OK ]${NC} %s\n" "$1"; }
 inf(){ printf "${CYN}[ .. ]${NC} %s\n" "$1"; }
 wrn(){ printf "${YLW}[ !! ]${NC} %s\n" "$1"; }
 die(){ printf "${RED}[ERR ]${NC} %s\n" "$1" >&2; exit 1; }
+
+TMP=$(mktemp -d /tmp/pulse-boot.XXXXXX) || die "cannot create temporary directory."
+trap 'rm -rf "$TMP"' EXIT
+trap 'exit 1' HUP INT TERM
 
 # ---- 1. detect arch ---------------------------------------------
 PKGARCH=""; [ -f /etc/openwrt_release ] && { . /etc/openwrt_release; PKGARCH="${DISTRIB_ARCH:-}"; }
@@ -85,9 +88,15 @@ if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass pass:"$PASS" -in "$T
 fi
 GOT=$(sha256sum "$TMP/installer.sh" 2>/dev/null | awk '{print $1}')
 [ "$GOT" = "$WANT" ] || die "integrity check failed (sha mismatch) — refusing to run."
+rm -f "$TMP/pkg.enc"
 ok "password accepted, installer verified"
 
 # ---- 6. run -----------------------------------------------------
 chmod +x "$TMP/installer.sh"
-sh "$TMP/installer.sh" "$@"
+sh "$TMP/installer.sh" "$@" || exit "$?"
+# Previous bootstraps kept both archives in this fixed directory.
+if [ -d /tmp/pulse-boot ] && [ ! -L /tmp/pulse-boot ]; then
+  rm -f /tmp/pulse-boot/manifest.txt /tmp/pulse-boot/pkg.enc /tmp/pulse-boot/installer.sh
+  rmdir /tmp/pulse-boot 2>/dev/null || :
+fi
 ok "done."
